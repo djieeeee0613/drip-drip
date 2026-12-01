@@ -605,7 +605,7 @@ $('btn-pick-next').addEventListener('click', () => {
 
 /* ---------- 秤豆 ---------- */
 
-const weigh = { g: 0, pouring: false, last: 0, beans: 0 };
+const weigh = { g: 0, pouring: false, last: null, beans: 0, loop: false, tapFrom: 0 };
 
 function startWeigh() {
   weigh.g = 0;
@@ -617,14 +617,10 @@ function startWeigh() {
   $('weigh-hint').innerHTML = `這個沖法需要 <b>${game.method.dose} g</b> 豆子，越準越好（快到時會自動倒慢一點）`;
   show('s-weigh');
 }
-function weighLoop(t) {
-  if (!weigh.pouring) return;
-  const dt = Math.min(0.05, (t - weigh.last) / 1000);
-  weigh.last = t;
-  const near = Math.abs(weigh.g - game.method.dose) < 1.5;
-  weigh.g += dt * (near ? 1.6 + Math.random() : 4 + Math.random() * 3);
+// 重量、3D 場景、倒太多的警告、2D 碗裡的豆子一起更新
+function refreshWeigh(pouring) {
   $('weigh-val').textContent = weigh.g.toFixed(1);
-  if (window.Scene3D) Scene3D.setWeigh(weigh.g, true);
+  if (window.Scene3D) Scene3D.setWeigh(weigh.g, pouring);
   if (!weigh.warned && weigh.g > game.method.dose + 1) {
     weigh.warned = true;
     bossRage(LINES.rage.weighOver);
@@ -637,6 +633,16 @@ function weighLoop(t) {
     $('bowl').appendChild(b);
     weigh.beans++;
   }
+}
+function weighLoop(t) {
+  if (!weigh.pouring) { weigh.loop = false; return; }
+  // 按下後的第一幀只記時間：畫面的時間戳可能比按下去的時間還早，直接相減會變成負的，倒出負的豆子
+  if (weigh.last === null) weigh.last = t;
+  const dt = clamp((t - weigh.last) / 1000, 0, 0.05);
+  weigh.last = t;
+  const near = Math.abs(weigh.g - game.method.dose) < 1.5;
+  weigh.g += dt * (near ? 1.6 + Math.random() : 4 + Math.random() * 3);
+  refreshWeigh(true);
   requestAnimationFrame(weighLoop);
 }
 (function bindWeigh() {
@@ -645,13 +651,22 @@ function weighLoop(t) {
     btn.setPointerCapture(e.pointerId);
     btn.classList.add('down');
     weigh.pouring = true;
-    weigh.last = performance.now();
-    requestAnimationFrame(weighLoop);
+    weigh.last = null;
+    weigh.tapFrom = weigh.g;
+    // 連續快點時，上一次的迴圈可能還沒停，就沿用它，不要同時跑兩個
+    if (!weigh.loop) {
+      weigh.loop = true;
+      requestAnimationFrame(weighLoop);
+    }
   });
   const stop = () => {
+    if (!weigh.pouring) return;
     weigh.pouring = false;
     btn.classList.remove('down');
-    if (window.Scene3D) Scene3D.setWeigh(weigh.g, false);
+    // 快快點一下（甚至還沒到下一幀就放開）也至少倒出一兩顆豆子
+    const least = 0.25 + Math.random() * 0.1;
+    if (weigh.g - weigh.tapFrom < least) weigh.g = weigh.tapFrom + least;
+    refreshWeigh(false);
   };
   btn.addEventListener('pointerup', stop);
   btn.addEventListener('pointercancel', stop);

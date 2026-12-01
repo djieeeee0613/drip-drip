@@ -654,7 +654,7 @@ function onShelfMove(e) {
    場景一：秤豆
    ========================================================== */
 
-const W = { beans: [], grams: 0, pouring: false, shown: -1, tilt: 0, lift: 0 };
+const W = { beans: [], grams: 0, pouring: false, shown: -1, tilt: 0, lift: 0, holdT: 0, emit: 0 };
 const HF_N = 20;   // 碗裡豆堆高度圖的格數
 const HF_R = 0.85; // 高度圖涵蓋的半徑
 // 玻璃碗內側：半徑 r 處的碗底高度、高度 y 處的碗壁半徑
@@ -723,6 +723,8 @@ function resetWeigh(game) {
   W.beans = [];
   W.grams = 0;
   W.pouring = false;
+  W.holdT = 0;
+  W.emit = 0;
   W.shown = -1;
   W.hf = new Float32Array(HF_N * HF_N);
   for (let j = 0; j < HF_N; j++) {
@@ -748,8 +750,12 @@ function updateWeigh(dt) {
   if (shown !== W.shown) { W.shown = shown; drawScale(W.grams); }
   if (W.grams < 0.05 && W.beans.length) resetWeigh({});
 
-  // 按住時先把袋子從桌上拿起來，再傾斜倒豆；放開就放回桌上
-  W.lift = lerp(W.lift, W.pouring ? 1 : 0, 1 - 0.0004 ** dt);
+  // 按住時先把袋子從桌上拿起來，再傾斜倒豆。放開後先在空中停 0.9 秒（連續快點時不用每次都拿起放下），
+  // 秤上的克數對應的豆子都倒出來了、也沒再按，才放回桌上
+  const want = Math.min(110, Math.floor(W.grams / 0.18));
+  const owed = W.beans.length < want;
+  W.holdT = W.pouring ? 0.9 : Math.max(0, W.holdT - dt);
+  W.lift = lerp(W.lift, W.pouring || W.holdT > 0 || owed ? 1 : 0, 1 - 0.00005 ** dt);
   const up = ease(clamp01(W.lift * 1.3));
   W.bag.position.set(lerp(1.8, 1.75, up), lerp(0, 1.95, up), BOWL_Z);
   W.tilt = 2.05 * ease(clamp01((W.lift - 0.3) / 0.7));
@@ -760,8 +766,11 @@ function updateWeigh(dt) {
   // 袋口在世界座標的位置
   const mouth = new THREE.Vector3(-0.3, POUCH.h, 0).applyAxisAngle(new THREE.Vector3(0, 0, 1), W.tilt).add(W.bag.position);
 
-  const want = Math.min(110, Math.floor(W.grams / 0.18));
-  while (W.lift > 0.75 && W.beans.length < want) {
+  // 豆子一顆接一顆倒出來（一秒最多 45 顆）：快點累積的份量會順順地倒完，不會一次掉一坨
+  if (W.lift > 0.6 && owed) W.emit += dt * 45;
+  else W.emit = 0;
+  while (W.emit >= 1 && W.beans.length < want) {
+    W.emit -= 1;
     const i = W.beans.length;
     // 試幾個落點，挑最低的地方，豆子才會一顆顆往低處堆，不會浮在半空
     let best = null;
@@ -1945,7 +1954,12 @@ const api = {
 
   prewarm(data) { prewarm(data).catch(() => {}); },
 
-  setWeigh(grams, pouring) { W.grams = grams; W.pouring = pouring; },
+  setWeigh(grams, pouring) {
+    // 快快點一下時按下和放開可能落在同一幀，這裡只會收到「沒在倒」，但克數變多了，一樣算剛倒過
+    if (pouring || grams > W.grams + 1e-6) W.holdT = 0.9;
+    W.grams = grams;
+    W.pouring = pouring;
+  },
 
   setGrind({ angle, p, size }) {
     if (angle !== undefined) { G.angle = angle; G.moving = 0.25; }
