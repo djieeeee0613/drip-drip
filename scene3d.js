@@ -655,6 +655,7 @@ function onShelfMove(e) {
    ========================================================== */
 
 const W = { beans: [], grams: 0, pouring: false, shown: -1, tilt: 0, lift: 0, holdT: 0, emit: 0 };
+const HOLD_T = 0.35; // 放開後袋子在空中停多久（秒）
 const HF_N = 20;   // 碗裡豆堆高度圖的格數
 const HF_R = 0.85; // 高度圖涵蓋的半徑
 // 玻璃碗內側：半徑 r 處的碗底高度、高度 y 處的碗壁半徑
@@ -750,12 +751,14 @@ function updateWeigh(dt) {
   if (shown !== W.shown) { W.shown = shown; drawScale(W.grams); }
   if (W.grams < 0.05 && W.beans.length) resetWeigh({});
 
-  // 按住時先把袋子從桌上拿起來，再傾斜倒豆。放開後先在空中停 0.9 秒（連續快點時不用每次都拿起放下），
+  // 按住時先把袋子從桌上拿起來，再傾斜倒豆。放開後先在空中停 0.35 秒（連續快點時不用每次都拿起放下），
   // 秤上的克數對應的豆子都倒出來了、也沒再按，才放回桌上
   const want = Math.min(110, Math.floor(W.grams / 0.18));
   const owed = W.beans.length < want;
-  W.holdT = W.pouring ? 0.9 : Math.max(0, W.holdT - dt);
-  W.lift = lerp(W.lift, W.pouring || W.holdT > 0 || owed ? 1 : 0, 1 - 0.00005 ** dt);
+  W.holdT = W.pouring ? HOLD_T : Math.max(0, W.holdT - dt);
+  // 等速移動：拿起來到完全傾斜約 0.2 秒、放回桌上約 0.25 秒；位置再用緩動曲線換算，俐落又不生硬
+  const target = W.pouring || W.holdT > 0 || owed ? 1 : 0;
+  W.lift = target > W.lift ? Math.min(1, W.lift + dt / 0.2) : Math.max(0, W.lift - dt / 0.25);
   const up = ease(clamp01(W.lift * 1.3));
   W.bag.position.set(lerp(1.8, 1.75, up), lerp(0, 1.95, up), BOWL_Z);
   W.tilt = 2.05 * ease(clamp01((W.lift - 0.3) / 0.7));
@@ -1956,7 +1959,7 @@ const api = {
 
   setWeigh(grams, pouring) {
     // 快快點一下時按下和放開可能落在同一幀，這裡只會收到「沒在倒」，但克數變多了，一樣算剛倒過
-    if (pouring || grams > W.grams + 1e-6) W.holdT = 0.9;
+    if (pouring || grams > W.grams + 1e-6) W.holdT = HOLD_T;
     W.grams = grams;
     W.pouring = pouring;
   },
